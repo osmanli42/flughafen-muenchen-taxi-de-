@@ -108,7 +108,7 @@ export default function TaxiFlughafenMuenchenPage() {
           </div>
           <div className="flex gap-3 shrink-0">
             <Link
-              href="/#booking"
+              href="/#buchen"
               className="bg-gold-400 hover:bg-gold-500 text-primary-600 px-5 py-2.5 rounded-xl font-bold text-sm transition-colors"
             >
               Preis berechnen →
@@ -340,7 +340,7 @@ export default function TaxiFlughafenMuenchenPage() {
           </p>
           <div className="flex flex-col sm:flex-row gap-3 justify-center">
             <Link
-              href="/#booking"
+              href="/#buchen"
               className="bg-gold-400 hover:bg-gold-500 text-primary-600 px-8 py-3 rounded-xl font-bold transition-colors"
             >
               Jetzt online buchen →

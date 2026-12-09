@@ -68,7 +68,7 @@ export default function VehicleCard({
         </ul>
 
         <Link
-          href="/#booking"
+          href="/#buchen"
           className="block w-full bg-primary-600 hover:bg-primary-700 text-white text-center py-3 rounded-xl font-semibold transition-colors"
         >
           {bookLabel}

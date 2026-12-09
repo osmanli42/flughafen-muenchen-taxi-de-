@@ -13,7 +13,7 @@ export default function MobileStickyCTA() {
       {/* CTA buttons */}
       <div className="bg-white border-t border-gray-200 shadow-2xl px-4 py-3 flex gap-3">
         <a
-          href="#booking"
+          href="/#buchen"
           className="flex-1 bg-primary-600 hover:bg-primary-700 text-white text-center py-3.5 rounded-xl font-bold text-sm transition-colors"
         >
           Jetzt Preis berechnen

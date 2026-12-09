@@ -6,39 +6,12 @@ import { citiesBySlug, allCitySlugs, CityData } from '@/lib/citiesData';
 import enTranslations from '@/lib/citiesDataEn';
 import { CONTACT_INFO } from '@/lib/utils';
 import { setRequestLocale } from 'next-intl/server';
+import { cityLivePrice, fmtPrice, bookingUrl } from '@/lib/livePrice';
 
-const SITE_URL = 'https://www.flughafen-muenchen-taxi.de';
-const PRICES_API = 'https://api.flughafen-muenchen-taxi.de/api/prices';
-
-// Revalidate page every hour to pick up price changes from admin panel
+// Preise stündlich neu (Admin-Änderungen auf flughafen-muenchen.taxi)
 export const revalidate = 3600;
 
-interface PriceRate { vehicle_type: string; base_price: string; price_per_km: string; }
-
-async function fetchPrices(): Promise<{ kombi_base: number; kombi_pkm: number; van_base: number; van_pkm: number } | null> {
-  try {
-    const res = await fetch(PRICES_API, { next: { revalidate: 3600 } });
-    if (!res.ok) return null;
-    const rates: PriceRate[] = await res.json();
-    const kombi = rates.find(r => r.vehicle_type === 'kombi');
-    const van = rates.find(r => r.vehicle_type === 'van');
-    if (!kombi || !van) return null;
-    return {
-      kombi_base: parseFloat(kombi.base_price),
-      kombi_pkm: parseFloat(kombi.price_per_km),
-      van_base: parseFloat(van.base_price),
-      van_pkm: parseFloat(van.price_per_km),
-    };
-  } catch { return null; }
-}
-
-function calcCityPrices(city: CityData, rates: { kombi_base: number; kombi_pkm: number; van_base: number; van_pkm: number } | null) {
-  if (!rates) return { kombi_price: city.kombi_price, van_price: city.van_price };
-  const kombi_price = Math.round((rates.kombi_base + rates.kombi_pkm * city.distance_km) * 10) / 10;
-  const van_price = Math.round((rates.van_base + rates.van_pkm * city.distance_km) * 10) / 10;
-  return { kombi_price, van_price };
-}
-
+const SITE_URL = 'https://www.flughafen-muenchen-taxi.de';
 type Props = { params: { citySlug: string; locale: string } };
 
 export async function generateStaticParams() {
@@ -51,15 +24,16 @@ export async function generateStaticParams() {
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const city = citiesBySlug[params.citySlug];
   if (!city) return {};
-  const rates = await fetchPrices();
-  const { kombi_price } = calcCityPrices(city, rates);
+  const live = await cityLivePrice(city);
   const isEN = params.locale === 'en';
+  const kombi_price = fmtPrice(live.kombi, params.locale);
+  const km = Math.round(live.km);
   const title = isEN
     ? `Taxi ${city.name} to Munich Airport – Fixed Price €${kombi_price}`
     : `Taxi ${city.nameDE} Flughafen München – Festpreis ${kombi_price} €`;
   const description = isEN
-    ? `Book your fixed-price taxi from ${city.name} to Munich Airport (MUC). ${city.distance_km} km, approx. ${city.drive_minutes} min. From €${kombi_price}. 24/7 service, free cancellation.`
-    : `Taxi von ${city.nameDE} zum Flughafen München (MUC): ${city.distance_km} km, ca. ${city.drive_minutes} Min. Festpreis ab ${kombi_price} € – Jetzt online buchen! Kostenlose Stornierung, 24/7.`;
+    ? `Book your fixed-price taxi from ${city.name} to Munich Airport (MUC). ${km} km, approx. ${live.min} min. From €${kombi_price}. 24/7 service, free cancellation.`
+    : `Taxi von ${city.nameDE} zum Flughafen München (MUC): ${km} km, ca. ${live.min} Min. Festpreis ab ${kombi_price} € – Jetzt online buchen! Kostenlose Stornierung, 24/7.`;
   return {
     title,
     description,
@@ -82,15 +56,14 @@ const countryName: Record<string, string> = { DE: 'Deutschland', AT: 'Österreic
 export default async function CityBlogPage({ params }: Props) {
   setRequestLocale(params.locale);
 
-  const city: CityData | undefined = citiesBySlug[params.citySlug];
+  let city: CityData | undefined = citiesBySlug[params.citySlug];
   if (!city) notFound();
 
-  // Fetch live prices from API, fallback to citiesData values
-  const rates = await fetchPrices();
-  const livePrices = calcCityPrices(city, rates);
-  // Merge live prices into city object
-  (city as any).kombi_price = livePrices.kombi_price;
-  (city as any).van_price = livePrices.van_price;
+  // Live-Festpreis (gleiche Engine wie Hero-Formular) – Kopie, damit das geteilte Modul-Objekt unverändert bleibt
+  const live = await cityLivePrice(city!);
+  city = { ...city!, kombi_price: live.kombi, van_price: live.van, distance_km: Math.round(live.km), drive_minutes: live.min };
+  const kp = fmtPrice(live.kombi, params.locale);
+  const vp = fmtPrice(live.van, params.locale);
 
   const locale = params.locale;
   const isEN = locale === 'en';
@@ -123,13 +96,13 @@ export default async function CityBlogPage({ params }: Props) {
     included: ['Free meet & greet in the terminal', 'Up to 60 min free waiting for delays', 'Real-time flight monitoring', 'No traffic or toll surcharges', 'Child seats on request (free)', 'Instant booking confirmation'],
     faqTitle: `FAQ – Taxi ${city.name} Munich Airport`,
     faqs: [
-      { q: `How much does a taxi from ${city.name} to Munich Airport cost?`, a: `The fixed price from ${city.name} to Munich Airport (MUC) is €${city.kombi_price} for a saloon (1–3 passengers) or €${city.van_price} for a van (4–7 passengers). All prices include toll – no hidden charges.` },
+      { q: `How much does a taxi from ${city.name} to Munich Airport cost?`, a: `The fixed price from ${city.name} to Munich Airport (MUC) is €${kp} for a saloon (1–3 passengers) or €${vp} for a van (4–7 passengers). All prices include toll – no hidden charges.` },
       { q: `How long is the journey from ${city.name} to Munich Airport?`, a: `The journey takes approx. ${city.drive_minutes} minutes at normal traffic. Distance is ${city.distance_km} km.` },
       { q: 'Can I book and pay online?', a: 'Yes – book online and pay in advance. You receive an instant booking confirmation by e-mail.' },
       { q: `Does the taxi also go from Munich Airport back to ${city.name}?`, a: `Absolutely! We monitor your flight and wait up to 60 minutes free of charge – even for delays.` },
     ],
     finalCtaTitle: `Book your taxi from ${city.name} now`,
-    finalCtaSubtitle: `Fixed price from €${city.kombi_price} · Available 24/7 · Instant confirmation`,
+    finalCtaSubtitle: `Fixed price from €${kp} · Available 24/7 · Instant confirmation`,
     bookBtn: 'Book online',
     sidebarTitle: 'Book your transfer', sidebarFrom: 'from',
     sidebarKombi: 'Saloon (1–3 pax)', sidebarVan: 'Van (4–7 pax)',
@@ -157,13 +130,13 @@ export default async function CityBlogPage({ params }: Props) {
     included: ['Kostenloser Meetservice im Terminal', '60 Minuten kostenlose Wartezeit bei Verspätungen', 'Echtzeit-Flugüberwachung (kein Aufpreis)', 'Kein Stau-Aufschlag, keine Mautkosten extra', 'Kindersitze auf Anfrage kostenlos', 'Sofortige Buchungsbestätigung per E-Mail'],
     faqTitle: `Häufige Fragen – Taxi ${city.nameDE} Flughafen München`,
     faqs: [
-      { q: `Was kostet ein Taxi von ${city.nameDE} zum Flughafen München?`, a: `Der Festpreis von ${city.nameDE} zum Flughafen München (MUC) beträgt ${city.kombi_price} € für einen Kombi (1–3 Personen) bzw. ${city.van_price} € für einen Van (4–7 Personen). Alle Preise sind inklusive Maut – keine versteckten Kosten.` },
+      { q: `Was kostet ein Taxi von ${city.nameDE} zum Flughafen München?`, a: `Der Festpreis von ${city.nameDE} zum Flughafen München (MUC) beträgt ${kp} € für einen Kombi (1–3 Personen) bzw. ${vp} € für einen Van (4–7 Personen). Alle Preise sind inklusive Maut – keine versteckten Kosten.` },
       { q: `Wie lange dauert die Fahrt von ${city.nameDE} nach Flughafen München?`, a: `Die Fahrt dauert ca. ${city.drive_minutes} Minuten bei normaler Verkehrslage. Die Entfernung beträgt ${city.distance_km} km.` },
       { q: 'Kann ich online buchen und bezahlen?', a: 'Ja – buchen Sie bequem online und bezahlen vorab. Sie erhalten eine sofortige Buchungsbestätigung per E-Mail.' },
       { q: `Fährt das Taxi auch vom Flughafen München zurück nach ${city.nameDE}?`, a: `Selbstverständlich! Wir überwachen Ihren Flug und warten bis zu 60 Minuten kostenlos – auch bei Verspätungen.` },
     ],
     finalCtaTitle: `Jetzt Taxi von ${city.nameDE} buchen`,
-    finalCtaSubtitle: `Festpreis ab ${city.kombi_price} € · Rund um die Uhr verfügbar · Sofortbestätigung`,
+    finalCtaSubtitle: `Festpreis ab ${kp} € · Rund um die Uhr verfügbar · Sofortbestätigung`,
     bookBtn: 'Online buchen',
     sidebarTitle: 'Transfer buchen', sidebarFrom: 'ab',
     sidebarKombi: 'Kombi (1–3 Pax)', sidebarVan: 'Van (4–7 Pax)',
@@ -191,7 +164,7 @@ export default async function CityBlogPage({ params }: Props) {
       '@type': 'LocalBusiness', name: 'Flughafen-Muenchen-Taxi.de', url: SITE_URL,
       telephone: CONTACT_INFO.phone,
       address: { '@type': 'PostalAddress', addressLocality: 'München', addressCountry: 'DE' },
-      priceRange: `${city.kombi_price}–${city.van_price} €`,
+      priceRange: `${kp}–${vp} €`,
       aggregateRating: { '@type': 'AggregateRating', ratingValue: '4.9', reviewCount: '1240' },
     },
     areaServed: { '@type': 'City', name: city.nameDE },
@@ -201,7 +174,7 @@ export default async function CityBlogPage({ params }: Props) {
     ],
   };
 
-  const bookingHref = `/${locale === 'de' ? '' : locale}`;
+  const bookingHref = bookingUrl(live.address);
 
   return (
     <>
@@ -236,8 +209,8 @@ export default async function CityBlogPage({ params }: Props) {
             {[
               { icon: <MapPin size={18} />, value: `${city.distance_km} km`, label: ui.cardDistance },
               { icon: <Clock size={18} />, value: `~${city.drive_minutes} min`, label: ui.cardTime },
-              { icon: <Car size={18} />, value: `${city.kombi_price} €`, label: ui.cardKombi },
-              { icon: <Users size={18} />, value: `${city.van_price} €`, label: ui.cardVan },
+              { icon: <Car size={18} />, value: `${kp} €`, label: ui.cardKombi },
+              { icon: <Users size={18} />, value: `${vp} €`, label: ui.cardVan },
             ].map(({ icon, value, label }) => (
               <div key={label} className="bg-white/10 backdrop-blur rounded-xl p-4 flex items-center gap-3">
                 <span className="text-gold-400 flex-shrink-0">{icon}</span>
@@ -269,9 +242,9 @@ export default async function CityBlogPage({ params }: Props) {
                 <p className="text-primary-200 text-sm">{ui.ctaSubtitle}</p>
               </div>
               <div className="flex gap-3 flex-shrink-0">
-                <Link href={bookingHref} className="bg-gold-400 hover:bg-gold-300 text-primary-900 font-bold px-5 py-2.5 rounded-xl text-sm transition-colors">
+                <a href={bookingHref} className="bg-gold-400 hover:bg-gold-300 text-primary-900 font-bold px-5 py-2.5 rounded-xl text-sm transition-colors">
                   {ui.ctaBook}
-                </Link>
+                </a>
                 <a href={`tel:${CONTACT_INFO.phone}`} className="border border-white/50 hover:bg-white/10 text-white px-5 py-2.5 rounded-xl text-sm flex items-center gap-2 transition-colors">
                   <Phone size={14} /> {ui.ctaCall}
                 </a>
@@ -360,20 +333,20 @@ export default async function CityBlogPage({ params }: Props) {
                   <div className="text-3xl mb-3">🚗</div>
                   <h3 className="font-bold text-gray-900 text-lg mb-1">{ui.kombiLabel}</h3>
                   <p className="text-gray-500 text-sm mb-4">{ui.kombiDesc}</p>
-                  <div className="text-4xl font-black text-primary-600 mb-5">{city.kombi_price} <span className="text-xl font-bold">€</span></div>
-                  <Link href={bookingHref} className="block w-full bg-primary-600 hover:bg-primary-700 text-white font-bold py-3 rounded-xl text-center text-sm transition-colors">
+                  <div className="text-4xl font-black text-primary-600 mb-5">{kp} <span className="text-xl font-bold">€</span></div>
+                  <a href={bookingHref} className="block w-full bg-primary-600 hover:bg-primary-700 text-white font-bold py-3 rounded-xl text-center text-sm transition-colors">
                     {ui.ctaBook}
-                  </Link>
+                  </a>
                 </div>
                 {/* Van card */}
                 <div className="border border-gray-200 rounded-2xl p-6 bg-white shadow-sm">
                   <div className="text-3xl mb-3">🚐</div>
                   <h3 className="font-bold text-gray-900 text-lg mb-1">{ui.vanLabel}</h3>
                   <p className="text-gray-500 text-sm mb-4">{ui.vanDesc}</p>
-                  <div className="text-4xl font-black text-gray-700 mb-5">{city.van_price} <span className="text-xl font-bold">€</span></div>
-                  <Link href={bookingHref} className="block w-full border-2 border-primary-600 text-primary-600 hover:bg-primary-600 hover:text-white font-bold py-3 rounded-xl text-center text-sm transition-colors">
+                  <div className="text-4xl font-black text-gray-700 mb-5">{vp} <span className="text-xl font-bold">€</span></div>
+                  <a href={bookingHref} className="block w-full border-2 border-primary-600 text-primary-600 hover:bg-primary-600 hover:text-white font-bold py-3 rounded-xl text-center text-sm transition-colors">
                     {ui.ctaBook}
-                  </Link>
+                  </a>
                 </div>
               </div>
 
@@ -411,9 +384,9 @@ export default async function CityBlogPage({ params }: Props) {
               <h2 className="text-2xl font-black mb-2">{ui.finalCtaTitle}</h2>
               <p className="text-primary-200 mb-6 text-sm">{ui.finalCtaSubtitle}</p>
               <div className="flex flex-col sm:flex-row gap-3 justify-center">
-                <Link href={bookingHref} className="bg-gold-400 hover:bg-gold-300 text-primary-900 font-black px-8 py-3 rounded-xl transition-colors">
+                <a href={bookingHref} className="bg-gold-400 hover:bg-gold-300 text-primary-900 font-black px-8 py-3 rounded-xl transition-colors">
                   {ui.bookBtn}
-                </Link>
+                </a>
                 <a href={`tel:${CONTACT_INFO.phone}`} className="border-2 border-white/50 hover:bg-white/10 text-white font-bold px-8 py-3 rounded-xl flex items-center justify-center gap-2 transition-colors">
                   <Phone size={18} /> {CONTACT_INFO.phone}
                 </a>
@@ -436,19 +409,19 @@ export default async function CityBlogPage({ params }: Props) {
                         <div className="text-xs font-medium text-gray-700">{ui.sidebarKombi}</div>
                         <div className="text-xs text-gray-400">{ui.sidebarFrom}</div>
                       </div>
-                      <div className="text-2xl font-black text-primary-600">{city.kombi_price} €</div>
+                      <div className="text-2xl font-black text-primary-600">{kp} €</div>
                     </div>
                     <div className="flex justify-between items-center p-3 bg-gray-50 border border-gray-200 rounded-xl">
                       <div>
                         <div className="text-xs font-medium text-gray-700">{ui.sidebarVan}</div>
                         <div className="text-xs text-gray-400">{ui.sidebarFrom}</div>
                       </div>
-                      <div className="text-2xl font-black text-gray-700">{city.van_price} €</div>
+                      <div className="text-2xl font-black text-gray-700">{vp} €</div>
                     </div>
                   </div>
-                  <Link href={bookingHref} className="block w-full bg-primary-600 hover:bg-primary-700 text-white font-bold py-3 rounded-xl text-center transition-colors">
+                  <a href={bookingHref} className="block w-full bg-primary-600 hover:bg-primary-700 text-white font-bold py-3 rounded-xl text-center transition-colors">
                     {ui.ctaBook} →
-                  </Link>
+                  </a>
                   <a href={`tel:${CONTACT_INFO.phone}`} className="flex items-center justify-center gap-2 w-full border-2 border-primary-600 text-primary-600 hover:bg-primary-50 font-bold py-3 rounded-xl transition-colors text-sm">
                     <Phone size={16} /> {CONTACT_INFO.phone}
                   </a>
