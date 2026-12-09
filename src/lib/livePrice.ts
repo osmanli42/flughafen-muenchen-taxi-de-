@@ -49,23 +49,25 @@ async function postJson(path: string, body: unknown, revalidate: number): Promis
 export async function cityLivePrice(city: CityData): Promise<CityLive> {
   const g = geoFor(city.slug);
   const address = g?.address || `${city.nameDE}, ${city.country === 'AT' ? 'Österreich' : city.country === 'CH' ? 'Schweiz' : 'Deutschland'}`;
-  const fallback: CityLive = {
-    kombi: city.kombi_price,
-    van: city.van_price,
-    km: g?.km ?? city.distance_km,
-    min: g?.min ?? city.drive_minutes,
-    address,
-    live: false,
-  };
+  return placeLivePrice(address, g ? { lat: g.lat, lng: g.lng } : null, {
+    kombi: city.kombi_price, van: city.van_price, km: g?.km ?? city.distance_km, min: g?.min ?? city.drive_minutes,
+  });
+}
 
+/** Festpreis für eine beliebige Adresse (z. B. Münchner Stadtteile auf der Ratgeberseite). */
+export async function placeLivePrice(
+  address: string,
+  pos: { lat: number; lng: number } | null,
+  fb: { kombi: number; van: number; km: number; min: number },
+): Promise<CityLive> {
   // 1) Distanz wie im Hero-Formular (Google, ab Terminal 1)
   const dist = await postJson('/maps/distance', { origin: AIRPORT_ADDRESS, destination: address }, 86400);
-  const km = typeof dist?.distance_km === 'number' && dist.distance_km > 0 ? dist.distance_km : fallback.km;
-  const min = typeof dist?.duration_minutes === 'number' && dist.duration_minutes > 0 ? dist.duration_minutes : fallback.min;
+  const km = typeof dist?.distance_km === 'number' && dist.distance_km > 0 ? dist.distance_km : fb.km;
+  const min = typeof dist?.duration_minutes === 'number' && dist.duration_minutes > 0 ? dist.duration_minutes : fb.min;
 
-  // 2) Preis
-  if (g) {
-    const q = await postJson('/popular-routes/city-quote', { lat: g.lat, lng: g.lng, km, address }, 3600);
+  // 2) Preis als lokaler Kunde (mit Koordinaten) bzw. über die Preis-Engine
+  if (pos) {
+    const q = await postJson('/popular-routes/city-quote', { lat: pos.lat, lng: pos.lng, km, address }, 3600);
     const p = q?.prices;
     if (p && p.kombi > 0 && p.van > 0) return { kombi: p.kombi, van: p.van, km, min, address, live: true };
   } else {
@@ -78,7 +80,7 @@ export async function cityLivePrice(city: CityData): Promise<CityLive> {
     );
     if (k?.total_price > 0 && v?.total_price > 0) return { kombi: k.total_price, van: v.total_price, km, min, address, live: true };
   }
-  return { ...fallback, km, min };
+  return { kombi: fb.kombi, van: fb.van, km, min, address, live: false };
 }
 
 /** 387.5 → "387,50" (de/tr) bzw. "387.50" (en); ganze Beträge ohne Nachkommastellen. */
