@@ -195,6 +195,8 @@ document.querySelectorAll('[data-ck]').forEach(function(b){ b.addEventListener('
         <script src="/assets/js/gsap.min.js" defer />
         <script src="/assets/js/ScrollTrigger.min.js" defer />
         <script src="/assets/js/lenis.min.js" defer />
+        {/* Besucher-Tracking wie auf allen statischen Seiten (Admin Live/Replay, site=fmt) */}
+        <script src="/assets/js/track.js" defer />
       </body>
     </html>
   );
